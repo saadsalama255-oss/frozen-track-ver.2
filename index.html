@@ -228,7 +228,7 @@ let tt;function toast(m,bad){const t=$('#ts');t.textContent=m;t.className=bad?'b
 function ps(){const e=$('#ps');let x='';try{x=cfgOk()?(sy.err==='auth'?' • ⚠️ مفتاح غير صالح':sy.err==='net'?' • ⚠️ فشلت المزامنة':sy.ok?' • ☁️ '+sy.ok:''):''}catch(_){}if(e)e.textContent=(navigator.onLine?'🟢 متصل':'🔴 غير متصل')+(pend()?' • ⏳ '+pend()+' بانتظار المزامنة':'')+x}
 function lotUnion(p,r){
   const st=x=>String(x._updatedAt||x.cr||''),w=st(r)>=st(p)?r:p,l=w===r?p:r;
-  const cx=b=>b.contrib&&b.contrib.length?b.contrib:[{rid:b.rid,by:b.by,bu:b.bu,qty:b.qty,q2:b.q2,kg:b.kg,note:b.note,rt:b.rt,wh:b.wh,sup:b.sup,date:b.date}];
+  const cx=b=>b.contrib&&b.contrib.length?b.contrib:[{rid:b.rid,by:b.by,bu:b.bu,qty:b.qty,q2:b.q2,kg:b.kg,note:b.note,rt:b.rt,wh:b.wh,sup:b.sup,date:b.date,pd:b.pd}];
   const rmc=new Set([...(p.rmc||[]),...(r.rmc||[])]),m=new Map();
   cx(w).forEach(c=>c.rid&&m.set(c.rid,c));
   cx(l).forEach(c=>{if(c.rid&&!m.has(c.rid)&&!rmc.has(c.rid))m.set(c.rid,c)});
@@ -237,8 +237,8 @@ function lotUnion(p,r){
   if(rmc.size)out.rmc=[...rmc];
   ['qty','q2','kg'].forEach(k=>out[k]=String(+cs.reduce((a,y)=>a+(+y[k]||0),0).toFixed(3)));
   return out}
-function lotsByNo(list,deleted){const by=new Map();for(const b of list){const lk=b.no+'\u0001'+(b.prod||''),e=by.get(lk);if(!e){by.set(lk,b);continue}const base=String(e.cr||'')<=String(b.cr||'')?e:b,oth=base===e?b:e;const m=new Map(),cx=x=>x.contrib&&x.contrib.length?x.contrib:[{rid:x.rid,by:x.by,bu:x.bu,qty:x.qty,q2:x.q2,kg:x.kg,note:x.note,rt:x.rt,wh:x.wh,sup:x.sup,date:x.date}];cx(base).forEach(c=>c.rid&&m.set(c.rid,c));cx(oth).forEach(c=>{if(c.rid&&!m.has(c.rid))m.set(c.rid,c)});const cs=[...m.values()],out={...base,_updatedAt:new Date().toISOString()};if(cs.length>1){out.contrib=cs;['qty','q2','kg'].forEach(k=>out[k]=String(+cs.reduce((a,y)=>a+(+y[k]||0),0).toFixed(3)))}if(oth.status==='محجوز'&&out.status!=='محجوز')out.status='محجوز';deleted.batches=deleted.batches||{};deleted.batches[String(oth.id)]=new Date().toISOString();by.set(lk,out)}return[...by.values()]}
-function lotPrune(b,rc){if(!b.contrib)return b;const cs=b.contrib.filter(c=>!c.rid||rc.has(String(c.rid)));if(cs.length===b.contrib.length)return b;if(!cs.length)return null;const out={...b,contrib:cs};['qty','q2','kg'].forEach(k=>out[k]=String(+cs.reduce((a,y)=>a+(+y[k]||0),0).toFixed(3)));if(!cs.some(c=>c.rid===out.rid))out.rid=cs[0].rid;return out}
+function lotsByNo(list,deleted){const by=new Map();for(const b of list){const lk=b.no+'\u0001'+(b.prod||''),e=by.get(lk);if(!e){by.set(lk,b);continue}const base=String(e.cr||'')<=String(b.cr||'')?e:b,oth=base===e?b:e;const m=new Map(),cx=x=>x.contrib&&x.contrib.length?x.contrib:[{rid:x.rid,by:x.by,bu:x.bu,qty:x.qty,q2:x.q2,kg:x.kg,note:x.note,rt:x.rt,wh:x.wh,sup:x.sup,date:x.date,pd:x.pd}];cx(base).forEach(c=>c.rid&&m.set(c.rid,c));cx(oth).forEach(c=>{if(c.rid&&!m.has(c.rid))m.set(c.rid,c)});const cs=[...m.values()],out={...base,_updatedAt:new Date().toISOString()};if(cs.length>1){out.contrib=cs;['qty','q2','kg'].forEach(k=>out[k]=String(+cs.reduce((a,y)=>a+(+y[k]||0),0).toFixed(3)))}if(oth.status==='محجوز'&&out.status!=='محجوز')out.status='محجوز';deleted.batches=deleted.batches||{};deleted.batches[String(oth.id)]=new Date().toISOString();by.set(lk,out)}return[...by.values()]}
+function lotPrune(b,rc){return b} // never removes quantities automatically; the server only reports contributions whose receipt is missing
 const cloudMerge=(local,remote)=>{
   if(!remote||typeof remote!=='object')return local;
   const merged={...remote,...local};
@@ -306,7 +306,7 @@ async function syncOnce(c){
   save();
   const post=await fx(c.url+'/api/sync',{method:'POST',headers,body:JSON.stringify({state:pubState(db)})});
   if(!post.ok)throw await httpErr(post,'POST');
-  const result=await post.json();try{srvRejected(result.rejected)}catch(e){console.error(e)}
+  const result=await post.json();try{srvRejected(result.rejected);srvNotices(result.warnings,result.notices)}catch(e){console.error(e)}
   if(result.state)db=cloudMerge(db,result.state);
   {const d0=def().set;db.set=db.set||{};for(const k in d0)if(db.set[k]==null)db.set[k]=d0[k];mig();db.set.docs=db.set.docs||{}}
   KS.forEach(k=>(db[k]||[]).forEach(x=>x.s=1));
@@ -552,9 +552,13 @@ const P=()=>({dash,bat,opr,tmp,qual,more,acct,rep,set,trace,veh:vehp,lt,fefo:fef
 const ADM=()=>`<div class="card"><b>المنتجات وحدود حرارتها</b>${db.prods.map(p=>`<div class="row s"><span>${esc(p.n)} <small>${p.min}° إلى ${p.max}°${+p.uw&&+p.pc?' • '+(+(p.uw*p.pc).toFixed(3))+' كجم / عبوة أولية':''}</small></span><button class="lk" onclick="frm('prods','${p.id}')">تعديل</button><button class="lk bad" onclick="del('prods','${p.id}')">✕</button></div>`).join('')}<button class="b" style="width:100%" onclick="frm('prods')">+ منتج</button></div><div class="card"><label><input type="checkbox" style="width:auto" ${db.set.cold?'checked':''} onchange="db.set.cold=this.checked?1:0;aud('تعديل إعدادات','set',{no:'cold'});sst()"> الأبرد من الحد الأدنى لا يُعد مخالفة (لا يفتح عدم مطابقة ولا تنبيه)</label></div><div class="card"><b>حدود حرارة السيارات (أدنى / أقصى)</b><div class="row"><input type="number" value="${db.set.vlim.min}" onchange="db.set.vlim.min=+this.value;aud('تعديل حدود','set',{no:'vlim'});sst()"><input type="number" value="${db.set.vlim.max}" onchange="db.set.vlim.max=+this.value;aud('تعديل حدود','set',{no:'vlim'});sst()"></div></div><div class="card"><b>سجل التدقيق (آخر 60)</b><div class="tb"><table><tr><th>الوقت</th><th>المستخدم</th><th>العملية</th><th>القسم</th><th>المرجع</th></tr>${[...db.audit].reverse().slice(0,60).map(a=>`<tr><td>${fmt(a.t)}</td><td>${esc(a.u)}</td><td>${esc(a.a)}</td><td>${esc(a.k)}</td><td>${esc(a.r)}</td></tr>`).join('')}</table></div></div>`;
 
 
-const cbs=b=>b.contrib&&b.contrib.length?b.contrib:[{rid:b.rid,by:b.by,bu:b.bu,qty:b.qty,q2:b.q2,kg:b.kg,note:b.note,rt:b.rt,wh:b.wh,sup:b.sup,date:b.date}];
+const cbs=b=>b.contrib&&b.contrib.length?b.contrib:[{rid:b.rid,by:b.by,bu:b.bu,qty:b.qty,q2:b.q2,kg:b.kg,note:b.note,rt:b.rt,wh:b.wh,sup:b.sup,date:b.date,pd:b.pd}];
 const rraw=h=>db.batches.filter(b=>cbs(b).some(c=>c.rid===h.id));
 const sumC=(cs,k)=>String(+cs.reduce((a,y)=>a+(+y[k]||0),0).toFixed(3));
+// Secondary-quantity ratios of a lot. They are taken ONLY from receipts that really carry the value, so a receipt with a blank
+// secondary quantity can no longer drag the lot's ratio (secondary per primary, kg per secondary) down. Falls back to the product defaults.
+function lotRatios(b,p){let q=0,s2=0,s3=0,k=0;cbs(b||{}).forEach(c=>{const a=+c.qty||0,t=+c.q2||0,w=+c.kg||0;if(a>0&&t>0){q+=a;s2+=t;if(w>0){s3+=t;k+=w}}});
+  return{r2:q>0?s2/q:p&&+p.pc>0?+p.pc:0,uw:s3>0?k/s3:p&&+p.uw>0?+p.uw:0}}
 function rcRemove(b,rid){const cs=cbs(b).filter(c=>c.rid!==rid);if(!cs.length){tomb('batches',b.id);db.batches=db.batches.filter(x=>x!==b);return}b.rmc=[...new Set([...(b.rmc||[]),rid])];b._updatedAt=new Date().toISOString();b.s=0;if(cs.length===1){Object.assign(b,Object.fromEntries(Object.entries(cs[0]).filter(([k,v])=>v!==undefined)));delete b.contrib;return}b.contrib=cs;['qty','q2','kg'].forEach(k=>b[k]=sumC(cs,k));if(b.rid===rid)b.rid=cs[0].rid}
 function rcvApply(h,H,rows){
   const raw=h?rraw(h):[];
@@ -775,7 +779,7 @@ const rrow=x=>`<tr data-b="${x.id||''}"><td><input class="i1" list="dl-p" placeh
 const drow=x=>`<tr><td><select class="d0"><option value="">نوع العيب</option>${[...new Set([...db.set.defects,...(x.t?[x.t]:[])])].map(t=>`<option ${t===x.t?'selected':''}>${esc(t)}</option>`).join('')}</select></td><td><input class="d1" type="number" min="0" step="1" inputmode="numeric" placeholder="العدد" value="${esc(x.n)}"></td><td>${rro?'':'<button class="lk bad" onclick="this.closest(\'tr\').remove()">✕</button>'}</td></tr>`;
 function adf(){$('#df').insertAdjacentHTML('beforeend',drow({}))}
 function rc(e,s){const tr=e.closest('tr'),g=c=>tr.querySelector('.i'+c),p=db.prods.find(x=>x.n===g(1).value),uw=p?+p.uw:0,pc=p?+p.pc:0;
-if((s==='p'||s==='q')&&uw>0&&pc>0&&g(4).value!=='')g(6).value=+(g(4).value*pc).toFixed(3);
+if((s==='p'||s==='q')&&pc>0&&g(4).value!=='')g(6).value=+(g(4).value*pc).toFixed(3);
 if(s!=='k'&&uw>0&&g(6).value!=='')g(7).value=+(g(6).value*uw).toFixed(3);rtot()}
 function rtot(){const f=c=>[...document.querySelectorAll('#it .i'+c)].map(e=>+e.value||0),q=f(4),k=f(7),kt=k.reduce((a,b)=>a+b,0);$('#tt').innerHTML=`<b>عدد الأصناف: ${q.length} • مجموع الكميات الأولية (حسابي): ${q.reduce((a,b)=>a+b,0)}${kt?' • إجمالي الوزن: '+(+kt.toFixed(2))+' كجم':''}</b> <small>(مجموع الكميات الأولية أرقام فقط — الأصناف قد تختلف في العبوة)</small>`}
 function addr(){$('#it').insertAdjacentHTML('beforeend',rrow({}));rtot()}
@@ -802,8 +806,8 @@ for(const x of rows){const p='صف '+x.n+': ';if(!x.prod.trim())return toast(p+'
 if(!x.pd)w(p+'تاريخ الإنتاج غير مُدخل');else if(x.pd>H.date)w(p+'تاريخ الإنتاج بعد تاريخ الاستلام');
 if(x.q2!==''&&!(+x.q2>=0)){w(p+'الكمية الثانوية غير صالحة وتم تجاهلها');x.q2=''}if(x.kg!==''&&!(+x.kg>=0)){w(p+'الوزن بالكجم غير صالح وتم تجاهله');x.kg=''}
 {const ob=db.batches.filter(b=>b.no===x.no&&b.prod!==x.prod);if(ob.length)w(p+'تنبيه: رقم التشغيلة '+x.no+' مستخدم بالفعل مع صنف آخر ('+[...new Set(ob.map(b=>b.prod))].join('، ')+') — تم الحفظ كما أدخلته دون تغيير');const pds=new Set();db.batches.filter(b=>b.no===x.no).forEach(b=>cbs(b).forEach(cc=>{if(!h||cc.rid!==h.id){const v=cc.pd||b.pd;if(v)pds.add(v)}}));if(x.pd&&pds.size&&!pds.has(x.pd))w(p+'تنبيه: تاريخ الإنتاج '+x.pd+' يتعارض مع التاريخ المسجل سابقاً لنفس رقم التشغيلة ('+[...pds].join('، ')+') — حُفظ التاريخ الجديد كما أدخلته ولم يتغير أي تاريخ سابق')}
-const pr=db.prods.find(q=>q.n===x.prod),uw=pr?+pr.uw:0,pc=pr?+pr.pc:0;if(x.q2===''&&uw>0&&pc>0)x.q2=String(+(x.qty*pc).toFixed(3));if(x.kg===''&&uw>0&&x.q2!=='')x.kg=String(+(x.q2*uw).toFixed(3))}
-{const mg=new Map();rows.forEach(x=>{const mk2=x.no+'|'+x.prod,e=mg.get(mk2);if(!e){mg.set(mk2,{...x});return}w('صف '+x.n+': رقم التشغيلة '+x.no+' مكرر داخل الاستلام وتم جمع كميته');e.qty=String(+e.qty+ +x.qty);['q2','kg'].forEach(k=>{if(x[k]!==''||e[k]!=='')e[k]=String(+((+e[k]||0)+(+x[k]||0)).toFixed(3))});e.note=[e.note,x.note].filter(Boolean).join(' | ');if(!e.b&&x.b)e.b=x.b});rows=[...mg.values()]}
+const pr=db.prods.find(q=>q.n===x.prod),uw=pr?+pr.uw:0,pc=pr?+pr.pc:0;if(x.q2===''&&pc>0)x.q2=String(+(x.qty*pc).toFixed(3));if(x.kg===''&&uw>0&&x.q2!=='')x.kg=String(+(x.q2*uw).toFixed(3));if(x.q2==='')w(p+'الكمية الثانوية فارغة ولا يمكن حسابها (لا يوجد عدد افتراضي للصنف) — حُفظت فارغة دون تقدير');else if(x.kg==='')w(p+'الوزن بالكجم فارغ ولا يمكن حسابه (لا يوجد وزن وحدة للصنف) — حُفظ فارغاً دون تقدير')}
+{const mg=new Map();rows.forEach(x=>{const mk2=x.no+'|'+x.prod,e=mg.get(mk2);if(!e){mg.set(mk2,{...x});return}w('صف '+x.n+': رقم التشغيلة '+x.no+' مكرر داخل الاستلام وتم جمع كميته');e.qty=String(+((+e.qty||0)+(+x.qty||0)).toFixed(3));['q2','kg'].forEach(k=>{if(x[k]!==''||e[k]!=='')e[k]=String(+((+e[k]||0)+(+x[k]||0)).toFixed(3))});e.note=[e.note,x.note].filter(Boolean).join(' | ');if(!e.b&&x.b)e.b=x.b});rows=[...mg.values()]}
 const ap=rcvApply(h,H,rows);ap.warn.forEach(w);whNegWarn(ap.rec).forEach(w);const rec=ap.rec,held=ap.held;rec.warns=W;delete rec.wdone;rec._updatedAt=new Date().toISOString();
 const nc=ncrDoc(rec,'rcv',rits(rec));aud(h?'تعديل':'إضافة','rcv',rec);save();cl();R();sync();
 const info=[...W];if(held)info.push('تم حجز '+held+' تشغيلة لأن حرارة الاستلام خارج النطاق — تحتاج إفراجاً استثنائياً من المدير');if(nc)info.push('تم فتح '+nc+' حالة عدم مطابقة تلقائياً');
@@ -834,7 +838,7 @@ const mnum=(c,v,s)=>`<input class="${c}" type="number" step="any" inputmode="dec
 const mrow=x=>`<tr data-m="${x.id||''}"><td><input class="j8" list="dl-d" placeholder="العميل أو المندوب" value="${esc(x.to)}"></td><td><input class="j1" list="dl-p" placeholder="اكتب اسم الصنف أو اختر" value="${esc(x.prod)}" onchange="mlt(this)"><datalist id="dl-p">${db.prods.map(p=>`<option value="${esc(p.n)}">`).join('')}</datalist></td><td><input class="j2" type="date" value="${esc(x.pd)}"></td><td><input class="j3" list="dl-l" placeholder="اكتب رقم التشغيلة" value="${esc(x.batch)}" onchange="mlt(this)"><small class="av"></small></td><td>${mnum('j4',x.qty,'q')}</td><td>${mnum('j6',x.q2,'2')}</td><td>${mnum('j7',x.kg,'k')}</td><td><input class="j5" value="${esc(x.note)}"></td><td>${mro?'':'<button class="lk bad" onclick="this.closest(\'tr\').remove();mtot()">✕</button>'}</td></tr>`;
 function mlt(s){const tr=s.closest('tr'),b=lotOf(tr.querySelector('.j3').value,tr.querySelector('.j1').value);if(b){if(!tr.querySelector('.j1').value)tr.querySelector('.j1').value=b.prod;if(!tr.querySelector('.j2').value)tr.querySelector('.j2').value=b.pd}mrc(s,'q')}
 function mrc(e,s){const tr=e.closest('tr'),g=c=>tr.querySelector('.j'+c),b=lotOf(g(3).value.trim(),g(1).value),p=db.prods.find(x=>x.n===g(1).value);
-const r2=b&&+b.qty>0&&+b.q2>0?b.q2/b.qty:p&&+p.pc>0?+p.pc:0,uw=b&&+b.q2>0&&+b.kg>0?b.kg/b.q2:p&&+p.uw>0?+p.uw:0;
+const R=lotRatios(b||{},p||(b?db.prods.find(x=>x.n===b.prod):null)),r2=R.r2,uw=R.uw;
 if((s==='q')&&r2>0&&g(4).value!=='')g(6).value=+(g(4).value*r2).toFixed(3);if(s!=='k'&&uw>0&&g(6).value!=='')g(7).value=+(g(6).value*uw).toFixed(3);mtot();mav(tr)}
 function mtot(){const f=c=>[...document.querySelectorAll('#mt .j'+c)].map(e=>+e.value||0),q=f(4),k=f(7),kt=k.reduce((a,b)=>a+b,0);$('#tt').innerHTML=`<b>عدد الأصناف: ${q.length} • مجموع الكميات الأولية (حسابي): ${q.reduce((a,b)=>a+b,0)}${kt?' • إجمالي الوزن: '+(+kt.toFixed(2))+' كجم':''}</b> <small>(مجموع أرقام فقط — الأصناف قد تختلف في العبوة)</small>`}
 function maddr(){const t=document.querySelectorAll('#mt .j8'),last=t.length?t[t.length-1].value:'';$('#mt').insertAdjacentHTML('beforeend',mrow({to:last}));mtot()}
@@ -870,7 +874,7 @@ H.to=[...new Set(rows.map(x=>x.to).filter(Boolean))].join('، ');
 let rec=h;if(h)Object.assign(h,H,{s:0});else{rec={id:uid(),cr:new Date().toISOString(),by:me.n,bu:me.u,s:0,...H};db.mvs.push(rec)}
 rec.warns=W;delete rec.wdone;rec._updatedAt=new Date().toISOString();
 const ooMap={};db.ops.filter(o=>o.mid===rec.id).forEach(o=>{ooMap[o.id]=o});tomb('ops',db.ops.filter(o=>o.mid===rec.id).map(o=>o.id));db.ops=db.ops.filter(o=>o.mid!==rec.id);
-rows.forEach(x=>{const b0=x.batch?lotOf(x.batch,x.prod):null,b=b0||{prod:x.prod,pd:x.pd,qty:0,q2:0,kg:0},p=db.prods.find(q=>q.n===b.prod),r2=+b.qty>0&&+b.q2>0?b.q2/b.qty:p&&+p.pc>0?+p.pc:0,uw=+b.q2>0&&+b.kg>0?b.kg/b.q2:p&&+p.uw>0?+p.uw:0;let q2=x.q2,kg=x.kg;if(q2===''&&r2>0)q2=String(+(x.qty*r2).toFixed(3));if(kg===''&&uw>0&&q2!=='')kg=String(+(q2*uw).toFixed(3));
+rows.forEach(x=>{const b0=x.batch?lotOf(x.batch,x.prod):null,b=b0||{prod:x.prod,pd:x.pd,qty:0,q2:0,kg:0},p=db.prods.find(q=>q.n===b.prod),R=lotRatios(b,p),r2=R.r2,uw=R.uw;let q2=x.q2,kg=x.kg;if(q2===''&&r2>0)q2=String(+(x.qty*r2).toFixed(3));if(kg===''&&uw>0&&q2!=='')kg=String(+(q2*uw).toFixed(3));
 {const old=x.m?ooMap[x.m]:null,o2={id:uid(),cr:new Date().toISOString(),by:me.n,bu:me.u,s:0,mid:rec.id,type:H.type,batch:x.batch,prod:x.prod,pd:x.pd,unrec:(b0||!x.batch)?0:1,qty:x.qty,q2,kg,to:x.to,date:H.date,note:x.note};if(H.src)o2.wh=H.src;if(v3)o2.v3=1;if(old&&old.imp){o2.imp=old.imp;o2.inc=[...(x.batch?[]:['lot']),...(x.pd?[]:['pd']),...(x.to?[]:['cust'])]}db.ops.push(o2);if(!v3&&H.type==='تحويل'&&b0&&x.to){b.wh=x.to;b.s=0}}});
 const nc=ncrDoc(rec,'mvs',rows.map(x=>({prod:x.prod,batch:x.batch})));
 aud(h?'تعديل':'إضافة','mvs',rec);save();cl();R();sync();
@@ -1240,7 +1244,7 @@ function wbAdjust(w,items,why,kind){
   const now=new Date().toISOString(),mid=uid(),zero=kind==='zneg',tag=(zero?'تصفير رصيد سالب: ':'تعديل رصيد: ')+why,
     rec={id:mid,cr:now,_updatedAt:now,by:me.n,bu:me.u,s:0,no:mn(),date:td(),type:'تسوية',src:w===WH_UNA?'':w,to:'',note:tag,v2:0,v3:1,v4:0,warns:[]};
   rec[kind]=1;db.mvs.push(rec);
-  items.forEach(it=>{const o={id:uid(),cr:now,by:me.n,bu:me.u,s:0,mid,type:'تسوية',batch:it.b.no,prod:it.b.prod,pd:it.b.pd,unrec:0,qty:String(it.d),q2:'',kg:'',to:'',date:td(),note:tag,v3:1,adj:{from:wq(it.from),to:wq(it.to)}};o[kind]=1;if(w!==WH_UNA)o.wh=w;db.ops.push(o)});
+  items.forEach(it=>{const R=lotRatios(it.b,db.prods.find(z=>z.n===it.b.prod)),a2=R.r2>0?String(+(it.d*R.r2).toFixed(3)):'',ak=R.uw>0&&a2!==''?String(+(a2*R.uw).toFixed(3)):'';const o={id:uid(),cr:now,by:me.n,bu:me.u,s:0,mid,type:'تسوية',batch:it.b.no,prod:it.b.prod,pd:it.b.pd,unrec:0,qty:String(it.d),q2:a2,kg:ak,to:'',date:td(),note:tag,v3:1,adj:{from:wq(it.from),to:wq(it.to)}};o[kind]=1;if(w!==WH_UNA)o.wh=w;db.ops.push(o)});
   aud(zero?'تصفير رصيد سالب':'تعديل رصيد','mvs',rec);save();return rec}
 function wbEdit(bid,w){
   if(!can('edit'))return toast('غير مسموح لك بتعديل الأرصدة',1);
@@ -1340,7 +1344,7 @@ function impOpen(){if(!can('add'))return toast('غير مسموح لك بهذه 
 async function impLoad(inp){const f=inp.files[0];if(!f)return;try{IMP.file=f;IMP.rows=await parseOpFile(f);if(!IMP.rows.length)throw new Error('الملف فارغ');let best=0,bm={};for(let i=0;i<Math.min(8,IMP.rows.length);i++){const m=hdrMap(IMP.rows[i]);if(Object.keys(m).length>Object.keys(bm).length){bm=m;best=i}}IMP.hdr=best;IMP.map=bm;impBuild()}catch(e){IMP.rows=null;$('#imv').innerHTML=`<div class="card bad s">${esc(e.message||'تعذر قراءة الملف')}</div>`;$('#imok').disabled=true}}
 function impBuild(){const R0=IMP.rows,H0=R0[IMP.hdr]||[],M0=IMP.map,g=(r,k)=>M0[k]==null?'':r[M0[k]];IMP.items=R0.slice(IMP.hdr+1).map((r,i)=>{const pr=String(g(r,'prod')),qr=String(g(r,'qty')).trim(),q=qNorm(qr),cu=String(g(r,'cust')).trim(),lot=String(g(r,'lot')),pr2=String(g(r,'pd')).trim(),mp=pr.trim()?matchProd(pr):{pm:'none',sel:'',sug:'',sc:0};return{n:i+1,raw:r.map(x=>String(x)),prodRaw:pr,qtyRaw:qr,q,custRaw:cu,lotRaw:lot,pdRaw:pr2,pd:pdNorm(pr2),q2:String(g(r,'q2')).trim(),kg:String(g(r,'kg')).trim(),note:String(g(r,'note')).trim(),...mp,sel:pr,skip:!pr.trim()||!(q>0)}});
   const opts=k=>`<select onchange="IMP.map.${k}=this.value===''?undefined:+this.value;impBuild()"><option value="">— غير موجود —</option>${H0.map((h,i)=>`<option value="${i}" ${M0[k]===i?'selected':''}>${esc(h||('عمود '+(i+1)))}</option>`).join('')}</select>`;
-  const L=[['prod','اسم الصنف *'],['qty','الكمية الأولية *'],['cust','اسم العميل'],['lot','رقم التشغيلة'],['pd','تاريخ الإنتاج']];
+  const L=[['prod','اسم الصنف *'],['qty','الكمية الأولية *'],['q2','الكمية الثانوية'],['kg','الكمية بالكجم'],['cust','اسم العميل'],['lot','رقم التشغيلة'],['pd','تاريخ الإنتاج']];
   const it=IMP.items,okc=it.filter(x=>!x.skip).length,nl=it.filter(x=>!x.skip&&!x.lotRaw).length,np=it.filter(x=>!x.skip&&!x.pd).length;
   $('#imv').innerHTML=`<div class="card"><b>ربط الأعمدة</b><div class="s">الصف رقم ${IMP.hdr+1} اعتُبر صف العناوين.</div>${L.map(([k,l])=>`<label>${l}${opts(k)}</label>`).join('')}</div><div class="card ${nl||np?'w':'ok'}"><b>${okc} سطر جاهز${it.length-okc?' • '+(it.length-okc)+' سطر بدون صنف أو كمية صالحة (لن يُستورد)':''}</b>${nl?`<div class="s">⏳ ${nl} سطر بدون رقم تشغيلة — يُحفظ كما هو ويحتاج استكمالاً</div>`:''}${np?`<div class="s">⏳ ${np} سطر بدون تاريخ إنتاج صالح — يُحفظ كما هو ويحتاج استكمالاً</div>`:''}</div>`
   +`<div class="tb it"><table style="width:100%"><tr><th>#</th><th>الصنف في الملف</th><th>الصنف المعتمد</th><th>الكمية</th><th>العميل</th><th>التشغيلة</th><th>الإنتاج</th></tr>${it.slice(0,300).map((x,i)=>`<tr ${x.skip?'style="opacity:.45"':''}><td>${x.n}</td><td>${esc(x.prodRaw)}</td><td>${x.skip?'—':`<select onchange="IMP.items[${i}].sel=this.value">${[...new Set([x.prodRaw,...db.prods.map(p=>p.n)])].map(n=>`<option ${n===x.sel?'selected':''}>${esc(n)}</option>`).join('')}</select><small>${x.pm==='exact'||x.pm==='auto'?'✅ مطابقة':x.pm==='suggest'?'❓ غير مؤكد — اقتراح: '+esc(x.sug):'⚠️ لا يوجد صنف مطابق — يُحفظ الاسم كما ورد'}</small>`}</td><td>${esc(x.qtyRaw)}</td><td>${esc(x.custRaw)}</td><td>${esc(x.lotRaw)||'<small>⏳</small>'}</td><td>${x.pd?esc(x.pd):(x.pdRaw?'<small>'+esc(x.pdRaw)+' ⏳</small>':'<small>⏳</small>')}</td></tr>`).join('')}</table></div>${it.length>300?'<small>تُعرض أول 300 سطر فقط للمراجعة، وسيُستورد الجميع.</small>':''}`;
@@ -1362,7 +1366,8 @@ async function impConfirm(){if(!IMP||!IMP.items)return;const type=$('#imt').valu
     if(batch&&b&&b.status!=='مقبول'&&b.status!=='محجوز'&&type==='صرف')W.push('سطر '+x.n+': صرف تشغيلة غير مقبولة ('+b.status+')');
     if(batch&&b&&b.ex&&type==='صرف'&&b.ex<date)W.push('سطر '+x.n+': التشغيلة منتهية الصلاحية');
     if(batch&&db.recall.some(r=>r.batch===batch&&r.status==='نشط'))W.push('سطر '+x.n+': عليها استدعاء نشط');
-    ops.push({id:uid(),cr:now,by:me.n,bu:me.u,s:0,mid,type,batch,prod:prod,pd:x.pd||(b&&batch?b.pd:''),unrec:0,qty:String(x.q),q2:x.q2,kg:x.kg,to:x.custRaw,date,note:x.note,wh:src,v3:1,inc:[...new Set(inc)],imp:{n:x.n,prod:x.prodRaw,qty:x.qtyRaw,cust:x.custRaw,lot:x.lotRaw,pd:x.pdRaw,pm:x.pm,sug:x.sug,why:why.join('، ')}});
+    const R=lotRatios(b||{},db.prods.find(z=>z.n===prod));let q2i=x.q2,kgi=x.kg;if(q2i===''&&R.r2>0)q2i=String(+(x.q*R.r2).toFixed(3));if(kgi===''&&R.uw>0&&q2i!=='')kgi=String(+(q2i*R.uw).toFixed(3));
+    ops.push({id:uid(),cr:now,by:me.n,bu:me.u,s:0,mid,type,batch,prod:prod,pd:x.pd||(b&&batch?b.pd:''),unrec:0,qty:String(x.q),q2:q2i,kg:kgi,to:x.custRaw,date,note:x.note,wh:src,v3:1,inc:[...new Set(inc)],imp:{n:x.n,prod:x.prodRaw,qty:x.qtyRaw,cust:x.custRaw,lot:x.lotRaw,pd:x.pdRaw,pm:x.pm,sug:x.sug,why:why.join('، ')}});
     if(inc.length||why.length)pend.push('سطر '+x.n+' ('+x.prodRaw+'): '+(why.length?why.join('، '):'')+(inc.includes('lot')&&!why.length?'يحتاج رقم التشغيلة':'')+(inc.includes('pd')?(why.length||inc.includes('lot')?' • ':'')+'يحتاج تاريخ الإنتاج':'')+(inc.includes('cust')?' • اسم العميل ناقص':'')+(x.pm==='suggest'?' • الصنف غير مؤكد (اقتراح: '+x.sug+')':x.pm==='none'?' • اسم الصنف لا يطابق صنفاً مسجلاً':''))});
   const rec={id:mid,cr:now,_updatedAt:now,by:me.n,bu:me.u,s:0,no:mn(),date,type,src,to:[...new Set(items.map(x=>x.custRaw).filter(Boolean))].join('، '),v2:0,v3:1,v4:0,imp:{name:IMP.file.name,size:IMP.file.size,hash,at:now,fid,rows:items.length,pending:pend.length},note:'مستورد من ملف: '+IMP.file.name,warns:[...W,...pend.map(x=>'مستورد — '+x)]};
   db.mvs.push(rec);ops.forEach(o=>db.ops.push(o));aud('استيراد ملف عملية','mvs',rec);save();cl();R();sync();
@@ -1371,7 +1376,14 @@ async function impDl(id){const h=db.mvs.find(x=>x.id===id);if(!h||!h.imp||!h.imp
 const _ni3=notifItems;notifItems=function(){const o=_ni3();const n=db.ops.filter(x=>x.inc&&x.inc.length&&x.imp).length;if(n)o.push({s:'w',i:'warn',x:`${n} سطر مستورد يحتاج استكمال (رقم التشغيلة / تاريخ الإنتاج)`,p:'opr'});return o};
 // ---- server session (per-user identity for server-side scope checks)
 async function srvLogin(un,pv){try{sessionStorage.removeItem('fg_ss')}catch(e){}try{const c=cfg();if(!c.url||!c.token||!navigator.onLine)return{ok:false,net:true};const r=await fx(c.url+'/api/login',{method:'POST',headers:{'Content-Type':'application/json','X-Sync-Token':c.token},body:JSON.stringify({u:un,p:pv})});if(!r.ok)return{ok:false,status:r.status};const j=await r.json();if(j.session)try{sessionStorage.setItem('fg_ss',j.session)}catch(e){}return{ok:!!j.session,rec:j.rec||null}}catch(e){return{ok:false,net:true}}}
-function srvRejected(rj){if(!Array.isArray(rj)||!rj.length)return;const now=new Date().toISOString(),seen=new Set();rj.forEach(x=>{const o=db.ops.find(y=>y.id===x.id);if(!o)return;db.ops=db.ops.filter(y=>y.id!==x.id);tomb('ops',x.id);const h=db.mvs.find(m=>m.id===(x.mid||o.mid));if(h){h.warns=[...(h.warns||[]),'⛔ رفض الخادم هذا البند ('+o.prod+' / '+o.batch+'): '+x.msg+' — لم يُحتسب ويلزم تسجيله من جديد'];delete h.wdone;h._updatedAt=now;h.s=0}seen.add(x.msg)});save();toast('رفض الخادم بنداً أو أكثر لعدم كفاية رصيد الثلاجة — راجع ملاحظات الحركة',1)}
+function srvRejected(rj){/* obsolete: the server no longer rejects or deletes anything */}
+function srvNotices(wr,nt){const now=new Date().toISOString(),lines=[];
+  (Array.isArray(wr)?wr:[]).forEach(x=>{if(!x||!x.msg)return;const o=db.ops.find(y=>y.id===x.id),h=db.mvs.find(m=>m.id===(x.mid||(o&&o.mid)));
+    if(h){const t='⚠️ تنبيه من الخادم'+(o?' ('+o.prod+' / '+o.batch+')':'')+': '+x.msg;if(!(h.warns||[]).includes(t)){h.warns=[...(h.warns||[]),t];delete h.wdone;h._updatedAt=now;h.s=0}}lines.push(x.msg)});
+  (Array.isArray(nt)?nt:[]).forEach(m=>{if(m)lines.push(String(m))});
+  if(!lines.length)return;save();
+  if($('#md').className==='on')toast('تنبيهات من الخادم ('+lines.length+') — لم تُعدَّل أي بيانات، راجع ملاحظات الحركة',1);
+  else warnBox('تنبيهات من الخادم — لم تُعدَّل أي بيانات',lines,'الخادم لا يغيّر الكميات ولا التواريخ ولا أرقام التشغيلات، يكتفي بالتنويه عنها لتراجعها وتصحّحها بنفسك.')}
 
 R();iconWatch();setTimeout(()=>{autoBackup()},6000);(function(){try{if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)&&!NATIVE())navigator.serviceWorker.register('sw.js').catch(()=>{})}catch(e){}const sp=document.getElementById('splash');if(sp){sp.style.opacity=0;setTimeout(()=>sp.remove(),480)}try{const u=cfg().url||DEFAULT_SERVER;if(u&&u!==location.origin)fetch(u+'/api/health',{mode:'cors',cache:'no-store'}).catch(()=>{})}catch(e){}})();if(me){if(me.r!=='Admin'&&!cfgOk())syncSetup();else sync()}
 </script></body></html>
