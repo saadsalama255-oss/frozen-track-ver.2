@@ -140,17 +140,19 @@ function guardIncoming(oldState, incoming, user) {
   return out;
 }
 
-// ---- per-warehouse stock enforcement (transactional: runs inside the sync transaction after the merge)
+// ---- per-warehouse stock check: REPORT ONLY (transactional: runs inside the sync transaction after the merge).
+// A dispatch / transfer / negative adjustment that exceeds its warehouse balance is saved exactly as entered; the server only returns a warning.
+// `merged` is never modified here.
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function enforceStock(oldState, merged) {
-  const rejected = [];
-  if (!Array.isArray(merged.ops) || !Array.isArray(merged.batches)) return rejected;
+  const warnings = [];
+  if (!Array.isArray(merged.ops) || !Array.isArray(merged.batches)) return warnings;
   const oldOps = new Map((oldState.ops || []).map(o => [String(o.id), o]));
   const needs = o => o.v3 && (o.type === 'صرف' || o.type === 'تحويل' || (o.type === 'تسوية' && +o.qty < 0));
   const cand = merged.ops.filter(o => needs(o) && !(oldOps.has(String(o.id)) && same(oldOps.get(String(o.id)), o)));
-  if (!cand.length) return rejected;
+  if (!cand.length) return warnings;
   const candIds = new Set(cand.map(o => String(o.id)));
-  const work = { ...merged, ops: merged.ops.filter(o => !candIds.has(String(o.id))) };
+  const work = { ...merged, ops: merged.ops.filter(o => !candIds.has(String(o.id))) };   // private copy used only for the arithmetic
   cand.sort((a, b) => (String(a.date || '') + '|' + String(a.cr || '') + '|' + String(a.id)).localeCompare(String(b.date || '') + '|' + String(b.cr || '') + '|' + String(b.id)));
   for (const o of cand) {
     const b = work.batches.find(x => x.no === o.batch && x.prod === o.prod) || work.batches.find(x => x.no === o.batch);
@@ -159,16 +161,12 @@ function enforceStock(oldState, merged) {
     const B = W.whLedger(work, b);
     const w = o.wh, bal = B[w] || 0;
     if (!w || bal < -1e-9) {
-      work.ops.pop();
+      work.ops.pop();                                            // so the next movement is measured without this one
       const avail = Math.max(0, (W.whLedger(work, b)[w] || 0));
-      rejected.push({ id: o.id, mid: o.mid, msg: !w ? 'لم تُحدَّد الثلاجة' : 'رصيد «' + w + '» للتشغيلة ' + o.batch + ' غير كافٍ (المتاح ' + +avail.toFixed(3) + '، المطلوب ' + +(+o.qty || 0).toFixed(3) + ')' });
+      warnings.push({ id: o.id, mid: o.mid, msg: !w ? 'لم تُحدَّد الثلاجة' : 'رصيد «' + w + '» للتشغيلة ' + o.batch + ' غير كافٍ (المتاح ' + +avail.toFixed(3) + '، المطلوب ' + +(+o.qty || 0).toFixed(3) + ') — حُفظت الحركة كما أُدخلت دون أي تعديل' });
     }
   }
-  if (rejected.length) {
-    const rj = new Set(rejected.map(r => String(r.id)));
-    merged.ops = merged.ops.filter(o => !rj.has(String(o.id)));
-  }
-  return rejected;
+  return warnings;
 }
 
 module.exports = { SCOPED, hderive, legacyH, verifyPassword, signSession, readSession, filterState, guardIncoming, enforceStock, isPriv };
