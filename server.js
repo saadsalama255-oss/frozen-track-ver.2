@@ -60,6 +60,7 @@ const pool = new Pool({
 pool.on('error', err => console.error('Idle PostgreSQL client error:', err.message));
 
 app.disable('x-powered-by');
+app.set('trust proxy', 1); // behind Render's proxy: req.ip must be the real client, not the proxy (login lockout was shared by everyone)
 app.use((req, res, next) => {
   const origin = req.headers.origin;
   if (origin && (CORS_ORIGIN.includes('*') || CORS_ORIGIN.includes(origin) ||
@@ -122,7 +123,8 @@ app.post('/api/login', requireToken, async (req, res, next) => {
     }
     loginFails.delete(key);
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ session: scope.signSession(SYNC_TOKEN, user.u), user: { u: user.u, n: user.n, r: user.r, wg: user.wg || '' } });
+    // `rec` is the caller's OWN record (they just proved the password), so a device whose local copy is stale or was stripped can repair itself.
+    res.json({ session: scope.signSession(SYNC_TOKEN, user.u), user: { u: user.u, n: user.n, r: user.r, wg: user.wg || '' }, rec: user });
   } catch (err) { next(err); }
 });
 
@@ -216,14 +218,18 @@ function mergeState(remote, incoming) {
 
   // User records are identified by username, not a generated record id.
   const users = new Map();
+  const hasP = x => !!x && typeof x.p === 'string' && x.p.length > 0;
   for (const user of [...(oldState.users || []), ...(newState.users || [])]) {
     if (!user || !user.u) continue;
     const ut = deleted.users && deleted.users[String(user.u)];
     if (ut && String(ut) >= String(user._updatedAt || '')) continue;
     const prior = users.get(String(user.u));
-    if (!prior || String(user._updatedAt || '') >= String(prior._updatedAt || '')) {
-      users.set(String(user.u), user);
-    }
+    if (!prior) { users.set(String(user.u), user); continue; }
+    let win = String(user._updatedAt || '') >= String(prior._updatedAt || '') ? user : prior;
+    const lose = win === user ? prior : user;
+    // A copy WITHOUT a password hash (devices of non-admin users receive other accounts stripped of it) must never erase the stored hash.
+    if (!hasP(win) && hasP(lose)) win = { ...win, p: lose.p };
+    users.set(String(user.u), win);
   }
   if (oldState.users || newState.users) out.users = [...users.values()];
 
