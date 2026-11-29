@@ -135,7 +135,7 @@ const COLLECTIONS = [
 
 function cbsX(b) {
   return b.contrib && b.contrib.length ? b.contrib
-    : [{ rid: b.rid, by: b.by, bu: b.bu, qty: b.qty, q2: b.q2, kg: b.kg, note: b.note, rt: b.rt, wh: b.wh, sup: b.sup, date: b.date }];
+    : [{ rid: b.rid, by: b.by, bu: b.bu, qty: b.qty, q2: b.q2, kg: b.kg, note: b.note, rt: b.rt, wh: b.wh, sup: b.sup, date: b.date, pd: b.pd }];
 }
 const sumC = (cs, k) => String(+cs.reduce((a, y) => a + (+y[k] || 0), 0).toFixed(3));
 // Several people may receive the same lot number: their quantities are aggregated under one lot record.
@@ -171,15 +171,31 @@ function lotsByNo(list, deleted) {
   }
   return [...by.values()];
 }
-function lotPrune(b, rc) {
-  if (!b.contrib) return b;
-  const cs = b.contrib.filter(c => !c.rid || rc.has(String(c.rid)));
-  if (cs.length === b.contrib.length) return b;
-  if (!cs.length) return null;
-  const out = { ...b, contrib: cs };
-  ['qty', 'q2', 'kg'].forEach(k => { out[k] = sumC(cs, k); });
-  if (!cs.some(c => c.rid === out.rid)) out.rid = cs[0].rid;
+// Data problems that used to be "fixed" silently are only REPORTED. Nothing here changes a quantity, a date or a lot number.
+// Returns Map(key -> {no, msg}) describing the current problems of the lots in `state`.
+function lotNotices(state) {
+  const out = new Map();
+  const rc = Array.isArray(state.rcv) ? new Set(state.rcv.map(x => String(x.id))) : null;
+  for (const b of Array.isArray(state.batches) ? state.batches : []) {
+    if (!b) continue;
+    const cs = cbsX(b), tag = 'التشغيلة ' + b.no + (b.prod ? ' (' + b.prod + ')' : ''), lk = b.no + '|' + (b.prod || '');
+    const pds = [...new Set(cs.map(c => c.pd || b.pd).filter(Boolean))].sort();
+    if (pds.length > 1) out.set('pd|' + lk + '|' + pds.join(','), { no: b.no, msg: 'تاريخ الإنتاج مختلف بين إدخالات ' + tag + ' (' + pds.join('، ') + ') — لم يُغيَّر أي تاريخ، راجعه وصحّحه' });
+    const hasQ2 = cs.filter(c => +c.q2 > 0).length, noQ2 = cs.filter(c => (+c.qty || 0) > 0 && !(+c.q2 > 0)).length;
+    if (hasQ2 && noQ2) out.set('q2|' + lk + '|' + noQ2, { no: b.no, msg: 'الكمية الثانوية غير مُدخلة في ' + noQ2 + ' من إدخالات ' + tag + ' — إجمالي الثانوية لا يشملها، أكملها يدوياً' });
+    if (rc) {
+      const orphan = cs.filter(c => c.rid && !rc.has(String(c.rid))).map(c => c.rid).sort();
+      if (orphan.length) out.set('orphan|' + lk + '|' + orphan.join(','), { no: b.no, msg: 'إدخال في ' + tag + ' يتبع إذن استلام غير موجود — أُبقيت كميته كما هي ولم تُحذف، راجعها' });
+    }
+  }
   return out;
+}
+// Only problems that appeared with this sync are reported, so the same notice is not repeated on every sync.
+function newLotNotices(oldState, merged, incoming, user) {
+  const before = lotNotices(oldState), list = [];
+  const mine = user && !scope.isPriv(user) ? new Set((incoming.batches || []).map(b => b && b.no)) : null;
+  for (const [k, v] of lotNotices(merged)) if (!before.has(k) && (!mine || mine.has(v.no))) list.push(v);
+  return list;
 }
 
 function mergeState(remote, incoming) {
@@ -209,10 +225,6 @@ function mergeState(remote, incoming) {
       else if (!prior || stamp >= priorStamp) byId.set(id, row);
     }
     out[key] = [...byId.values()];
-  }
-  if (Array.isArray(out.batches) && Array.isArray(out.rcv)) {
-    const rc = new Set(out.rcv.map(x => String(x.id)));
-    out.batches = out.batches.map(b => lotPrune(b, rc)).filter(Boolean);
   }
   if (Array.isArray(out.batches)) out.batches = lotsByNo(out.batches, deleted);
 
@@ -498,10 +510,12 @@ app.post('/api/sync', requireToken, withUser(), async (req, res, next) => {
     // 1) drop what this person may not write (other groups' records, settings/users for non-admins, most deletes)
     const { __dropped, ...guarded } = scope.guardIncoming(oldState, incoming, req.user);
     const merged = mergeState(oldState, guarded);
-    // 2) per-warehouse stock check inside the same transaction: a dispatch/transfer that exceeds its warehouse balance is refused
-    const rejected = scope.enforceStock(oldState, merged);
+    // 2) per-warehouse stock check: a dispatch/transfer that exceeds its warehouse balance is REPORTED only. The movement is saved exactly as entered.
+    const warnings = scope.enforceStock(oldState, merged);
+    const notices = newLotNotices(oldState, merged, guarded, req.user);
     const uname = req.user ? req.user.u : null;
-    if (rejected.length) await client.query('INSERT INTO frozenguard_sync_audit (username, event, detail) VALUES ($1, $2, $3::jsonb)', [uname, 'stock_rejected', JSON.stringify(rejected)]);
+    if (warnings.length) await client.query('INSERT INTO frozenguard_sync_audit (username, event, detail) VALUES ($1, $2, $3::jsonb)', [uname, 'stock_warning', JSON.stringify(warnings)]);
+    if (notices.length) await client.query('INSERT INTO frozenguard_sync_audit (username, event, detail) VALUES ($1, $2, $3::jsonb)', [uname, 'data_notice', JSON.stringify(notices)]);
     if (__dropped && Object.keys(__dropped).length) await client.query('INSERT INTO frozenguard_sync_audit (username, event, detail) VALUES ($1, $2, $3::jsonb)', [uname, 'scope_dropped', JSON.stringify(__dropped)]);
     await client.query(
       `INSERT INTO frozenguard_state (id, state, updated_at)
@@ -512,7 +526,7 @@ app.post('/api/sync', requireToken, withUser(), async (req, res, next) => {
     await client.query('COMMIT');
     ensureBackup(false).catch(e => console.error('Backup check failed:', e.message));
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true, state: scope.filterState(merged, req.user), rejected, updatedAt: new Date().toISOString() });
+    res.json({ ok: true, state: scope.filterState(merged, req.user), rejected: [], warnings, notices: notices.map(n => n.msg), updatedAt: new Date().toISOString() }); // `rejected` stays empty: older app versions would delete rejected movements
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     next(err);
@@ -566,4 +580,5 @@ async function start() {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
 }
-start();
+if (require.main === module) start();
+module.exports = { mergeState, lotNotices, newLotNotices, sumC };
