@@ -92,6 +92,17 @@ function guardIncoming(oldState, incoming, user) {
     });
     if (!old) out.users = oldState.users || [];
   }
+  if (!admin) {
+    // Balance adjustments: «تعديل رصيد» (adj) only by Admin/Quality, «تصفير رصيد سالب» (zneg) by Admin only.
+    // Enforced here, not just in the app. Records that already exist on the server are left alone.
+    const canAdj = user.r === 'Quality';
+    for (const k of ['ops', 'mvs']) {
+      if (!Array.isArray(out[k])) continue;
+      const known = new Set((oldState[k] || []).map(r => String(r && r.id)));
+      const keep = out[k].filter(r => !(r && !known.has(String(r.id)) && (r.zneg || (r.adj && !canAdj))));
+      if (keep.length !== out[k].length) { dropped['adjust:' + k] = out[k].length - keep.length; out[k] = keep; }
+    }
+  }
   if (!isPriv(user)) {
     const own = ownFn(user), cx = W.whCtx({ mvs: [...(oldState.mvs || []), ...(incoming.mvs || [])] });
     for (const k of SCOPED) {
