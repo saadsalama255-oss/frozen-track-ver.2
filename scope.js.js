@@ -14,7 +14,7 @@ function hderive(pw, salt) {
   for (let i = 0; i < 6000; i++) h = crypto.createHash('sha256').update(Buffer.concat([h, p])).digest();
   return h.toString('hex');
 }
-function legacyH(s) { let h = 5381; for (const c of s) h = ((h * 33) ^ c.codePointAt(0)) >>> 0; return h.toString(36); }
+function legacyH(s) { let h = 5381; for (const c of s) h = ((h * 33) ^ c.charCodeAt(0)) >>> 0; return h.toString(36); } // charCodeAt = same as the app (codePointAt broke non-BMP characters)
 function verifyPassword(user, pw) {
   const st = String((user && user.p) || '');
   if (typeof pw !== 'string' || !pw) return false;
@@ -28,7 +28,7 @@ function verifyPassword(user, pw) {
 }
 
 // ---- sessions: HMAC-signed, 12 hours, bound to the username (role/group are re-read from the database on every request)
-const SESSION_MS = 12 * 3600 * 1000;
+const SESSION_MS = 24 * 3600 * 1000;
 const b64 = b => Buffer.from(b).toString('base64url');
 function signSession(secret, u, now) {
   const body = b64(JSON.stringify({ u, exp: (now || Date.now()) + SESSION_MS }));
@@ -86,6 +86,8 @@ function guardIncoming(oldState, incoming, user) {
     const old = (oldState.users || []).find(x => x.u === user.u), mine = (incoming.users || []).find(x => x && x.u === user.u);
     out.users = (oldState.users || []).map(x => {
       if (x.u !== user.u || !mine) return x;
+      // a stale copy of my own record must never overwrite a newer password/name that was saved from another device
+      if (String(mine._updatedAt || '') < String(x._updatedAt || '')) return x;
       return { ...x, p: typeof mine.p === 'string' && mine.p ? mine.p : x.p, n: typeof mine.n === 'string' && mine.n ? mine.n : x.n, _updatedAt: mine._updatedAt || x._updatedAt };
     });
     if (!old) out.users = oldState.users || [];
